@@ -12,4 +12,4 @@ function handleUserSignup(req, res) {
   return res.status(201).json({ status: "success", data: data });
 }
 
-module.exports = { handleUserData };
+module.exports = { handleUserData, handleUserSignup };
