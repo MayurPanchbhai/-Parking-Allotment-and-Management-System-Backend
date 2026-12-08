@@ -2,12 +2,12 @@
 
 const express = require("express");
 const {
-  handleUserData,
+  handleUserLogin,
   handleUserSignup,
 } = require("../controllers/userController");
 
 const router = express.Router();
 
-router.get("/", handleUserData).post("/", handleUserSignup);
+router.get("/", handleUserLogin).post("/", handleUserSignup);
 
 module.exports = router;
