@@ -2,6 +2,7 @@
 
 const User = require("../models/userModel");
 const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
 
 function handleUserData(req, res) {
   res.status(200).json({
@@ -23,25 +24,30 @@ async function handleUserLogin(req, res) {
 
     const user = await User.findOne({ contactNumber }).select("+password");
 
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found",
-      });
-    }
-
-    const isPasswordValid = await bcrypt.compare(password, user.password);
-
-    if (!isPasswordValid) {
+    if (!user || !(await bcrypt.compare(password, user.password))) {
       return res.status(401).json({
         success: false,
-        message: "Invalid password",
+        message: "Invalid contact number or password",
       });
     }
+
+    const token = jwt.sign(
+      {
+        id: user._id,
+        contactNumber: user.contactNumber,
+        vehicleNumber: user.vehicleNumber,
+      },
+      process.env.JWT_SECRET,
+      {
+        expiresIn: "7d",
+        algorithm: "HS256",
+      },
+    );
 
     return res.status(200).json({
       success: true,
       message: "User verified successfully",
+      token,
       user: {
         id: user._id,
         name: user.name,
