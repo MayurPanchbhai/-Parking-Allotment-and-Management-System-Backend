@@ -16,15 +16,26 @@ async function handleUserLogin(req, res) {
     const { contactNumber, password } = req.body;
 
     if (!contactNumber || !password) {
-      return res.status(401).json({
-        status: false,
+      return res.status(400).json({
+        success: false,
         message: "Login details not provided",
       });
     }
 
-    const user = await User.findOne({ contactNumber }).select("+password");
+    const normalizedContact = String(contactNumber).trim();
+    const user = await User.findOne({
+      contactNumber: normalizedContact,
+    }).select("+password");
 
-    if (!user || !(await bcrypt.compare(password, user.password))) {
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid contact number or password",
+      });
+    }
+
+    const isPasswordValid = await bcrypt.compare(password, user.password);
+    if (!isPasswordValid) {
       return res.status(401).json({
         success: false,
         message: "Invalid contact number or password",
@@ -56,10 +67,10 @@ async function handleUserLogin(req, res) {
       },
     });
   } catch (error) {
+    console.error("Error validating user:", error);
     return res.status(500).json({
-      status: false,
-      message: "error validating user",
-      error: error.message,
+      success: false,
+      message: "Error validating user",
     });
   }
 }
@@ -109,4 +120,40 @@ async function handleUserSignup(req, res) {
   }
 }
 
-module.exports = { handleUserLogin, handleUserSignup };
+async function getCurrentUser(req, res) {
+  try {
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized user context",
+      });
+    }
+
+    const user = await User.findById(req.user.id).select(
+      "name contactNumber vehicleNumber",
+    );
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      user: {
+        name: user.name,
+        contactNumber: user.contactNumber,
+        vehicleNumber: user.vehicleNumber,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Internal error while fetching user details",
+    });
+  }
+}
+
+module.exports = { handleUserLogin, handleUserSignup, getCurrentUser };
