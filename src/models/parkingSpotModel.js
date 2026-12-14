@@ -14,6 +14,15 @@ const parkingSpotScehma = new mongoose.Schema(
       enum: ["available", "booked"],
       default: "available",
     },
+    lockedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    lockExpiresAt: {
+      type: Date,
+      default: null,
+    },
     vehicalNumber: {
       type: String,
       trim: true,

@@ -19,7 +19,6 @@ function verifyToken(req, res, next) {
       algorithms: ["HS256"],
     });
     req.user = decoded;
-    console.log(decoded);
     return next();
   } catch (error) {
     console.error("JWT verification error:", error.message);

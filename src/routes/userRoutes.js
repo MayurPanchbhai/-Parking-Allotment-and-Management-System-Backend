@@ -12,7 +12,7 @@ const router = express.Router();
 
 router
   .get("/", verifyToken, getCurrentUser)
-  .get("/login", handleUserLogin)
+  .post("/login", handleUserLogin)
   .post("/signup", handleUserSignup);
 
 module.exports = router;

@@ -2,12 +2,21 @@
 
 const mongoose = require("mongoose");
 const ParkingSpot = require("../models/parkingSpotModel");
+const ParkingHistory = require("../models/parkingHistoryModel");
+
+const LOCK_DURATION_MS = 2 * 60 * 1000; // 2 minutes
 
 async function getParkingSlotes(req, res) {
   try {
-    const emptySpots = await ParkingSpot.find({ booked: "available" }).sort({
-      slotName: 1,
+    const now = new Date();
+
+    const emptySpots = await ParkingSpot.find({
+      booked: "available",
+      $or: [{ lockedBy: null }, { lockExpiresAt: { $lte: now } }],
+    }).sort({
+      slotname: 1,
     });
+
     return res.status(200).json({
       success: true,
       message: "Empty parking spots fetched successfully",
@@ -23,7 +32,7 @@ async function getParkingSlotes(req, res) {
 
 async function bookParkingSlotes(req, res) {
   try {
-    const { slotId, vehicleNumber } = req.body;
+    const { slotId, vehicalNumber, vehicleNumber } = req.body;
     const userId = req.user?.id;
 
     if (!userId) {
@@ -33,14 +42,14 @@ async function bookParkingSlotes(req, res) {
       });
     }
 
-    const finalVehicleNumber = (vehicleNumber || req.user?.vehicleNumber || "")
-      .trim()
-      .toUpperCase();
+    const rawVehicle =
+      vehicalNumber || vehicleNumber || req.user?.vehicleNumber || "";
+    const finalVehicalNumber = String(rawVehicle).trim().toUpperCase();
 
-    if (!slotId || !finalVehicleNumber) {
+    if (!slotId || !finalVehicalNumber) {
       return res.status(400).json({
         success: false,
-        message: "slotId and vehicleNumber are required",
+        message: "slotId and vehicalNumber are required",
       });
     }
 
@@ -51,17 +60,26 @@ async function bookParkingSlotes(req, res) {
       });
     }
 
+    const now = new Date();
+
     const bookedSpot = await ParkingSpot.findOneAndUpdate(
       {
         _id: slotId,
-        booked: "available", // adjust if your schema uses a different "not booked" value
+        booked: "available",
+        $or: [
+          { lockedBy: null },
+          { lockExpiresAt: { $lte: now } },
+          { lockedBy: userId },
+        ],
       },
       {
         $set: {
-          booked: "booked", // adjust to match your booked enum value
-          vehicleNumber: finalVehicleNumber,
-          parkingTime: new Date(),
+          booked: "booked",
+          vehicalNumber: finalVehicalNumber,
+          parkingTime: now,
           bookedBy: userId,
+          lockedBy: null,
+          lockExpiresAt: null,
         },
       },
       { new: true },
@@ -79,9 +97,21 @@ async function bookParkingSlotes(req, res) {
 
       return res.status(409).json({
         success: false,
-        message: "Parking slot is already booked",
+        message:
+          existingSpot.booked === "booked"
+            ? "Parking slot is already booked"
+            : "Parking slot is currently locked by another user",
       });
     }
+
+    await ParkingHistory.create({
+      spotId: bookedSpot._id,
+      slotname: bookedSpot.slotname,
+      userId,
+      vehicalNumber: finalVehicalNumber,
+      checkInTime: now,
+      status: "active",
+    });
 
     return res.status(200).json({
       success: true,
@@ -96,4 +126,156 @@ async function bookParkingSlotes(req, res) {
   }
 }
 
-module.exports = { getParkingSlotes, bookParkingSlotes };
+async function lockParkingSpot(req, res) {
+  try {
+    const { slotId } = req.body;
+    const userId = req.user?.id;
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized: user information missing",
+      });
+    }
+
+    if (!slotId || !mongoose.Types.ObjectId.isValid(slotId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid slotId is required",
+      });
+    }
+
+    const now = new Date();
+    const lockExpiresAt = new Date(now.getTime() + LOCK_DURATION_MS);
+
+    const lockedSpot = await ParkingSpot.findOneAndUpdate(
+      {
+        _id: slotId,
+        booked: "available",
+        $or: [
+          { lockedBy: null },
+          { lockExpiresAt: { $lte: now } },
+          { lockedBy: userId },
+        ],
+      },
+      {
+        $set: {
+          lockedBy: userId,
+          lockExpiresAt,
+        },
+      },
+      { new: true },
+    );
+
+    if (!lockedSpot) {
+      const existingSpot = await ParkingSpot.findById(slotId);
+
+      if (!existingSpot) {
+        return res.status(404).json({
+          success: false,
+          message: "Parking spot not found",
+        });
+      }
+
+      return res.status(409).json({
+        success: false,
+        message:
+          existingSpot.booked === "booked"
+            ? "Parking spot is already booked"
+            : "Parking spot is currently locked by another user",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Parking spot locked temporarily",
+      lockExpiresAt,
+      data: lockedSpot,
+    });
+  } catch (error) {
+    console.error("Problem locking parking spot", error);
+    return res
+      .status(500)
+      .json({ success: false, message: "Can't lock parking spot" });
+  }
+}
+
+async function releaseParkingSlot(req, res) {
+  try {
+    const { slotId } = req.body;
+    const userId = req.user?.id;
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized: user information missing",
+      });
+    }
+    if (!slotId || !mongoose.Types.ObjectId.isValid(slotId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid slotId is required",
+      });
+    }
+
+    const now = new Date();
+
+    const releasedSpot = await ParkingSpot.findOneAndUpdate(
+      {
+        _id: slotId,
+        booked: "booked",
+        bookedBy: userId,
+      },
+      {
+        $set: {
+          booked: "available",
+          vehicalNumber: null,
+          bookedBy: null,
+          parkingTime: null,
+          lockedBy: null,
+          lockExpiresAt: null,
+        },
+      },
+      { new: true },
+    );
+
+    if (!releasedSpot) {
+      return res.status(404).json({
+        success: false,
+        message: "Booked slot not found or not booked by you",
+      });
+    }
+
+    await ParkingHistory.findOneAndUpdate(
+      {
+        spotId: releasedSpot._id,
+        userId,
+        status: "active",
+      },
+      {
+        $set: {
+          checkOutTime: now,
+          status: "completed",
+        },
+      },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Parking slot released successfully",
+      data: releasedSpot,
+    });
+  } catch (error) {
+    console.error("Problem releasing parking slot", error);
+    return res
+      .status(500)
+      .json({ success: false, message: "Can't release parking slot" });
+  }
+}
+
+module.exports = {
+  getParkingSlotes,
+  bookParkingSlotes,
+  lockParkingSpot,
+  releaseParkingSlot,
+};
