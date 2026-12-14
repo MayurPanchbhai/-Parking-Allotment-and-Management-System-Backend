@@ -6,7 +6,7 @@ async function getHistory(req, res) {
   try {
     const { sort = "newest", field = "slotname" } = req.query;
 
-    let sortOption = { createdAt: -1 }; // default: newest first
+    let sortOption = { createdAt: -1 };
 
     if (sort === "oldest") {
       sortOption = { createdAt: 1 };
