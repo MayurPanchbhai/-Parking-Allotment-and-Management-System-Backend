@@ -3,6 +3,7 @@
 const mongoose = require("mongoose");
 const ParkingSpot = require("../models/parkingSpotModel");
 const ParkingHistory = require("../models/parkingHistoryModel");
+const { getPricingConfig, calculateFee } = require("../utils/pricing");
 
 const LOCK_DURATION_MS = 2 * 60 * 1000; // 2 minutes
 
@@ -200,7 +201,7 @@ async function lockParkingSpot(req, res) {
   }
 }
 
-async function releaseParkingSlot(req, res) {
+async function getCheckoutBill(req, res) {
   try {
     const { slotId } = req.body;
     const userId = req.user?.id;
@@ -211,6 +212,7 @@ async function releaseParkingSlot(req, res) {
         message: "Unauthorized: user information missing",
       });
     }
+
     if (!slotId || !mongoose.Types.ObjectId.isValid(slotId)) {
       return res.status(400).json({
         success: false,
@@ -218,7 +220,103 @@ async function releaseParkingSlot(req, res) {
       });
     }
 
+    const spot = await ParkingSpot.findOne({
+      _id: slotId,
+      booked: "booked",
+      bookedBy: userId,
+    });
+
+    if (!spot) {
+      return res.status(404).json({
+        success: false,
+        message: "Active booked slot not found for this user",
+      });
+    }
+
+    const activeHistory = await ParkingHistory.findOne({
+      spotId: spot._id,
+      userId,
+      status: "active",
+    });
+
     const now = new Date();
+    const pricing = await getPricingConfig();
+    const checkInTime =
+      activeHistory?.checkInTime ||
+      activeHistory?.createdAt ||
+      spot.parkingTime;
+
+    const { durationMinutes, billableHours, amount } = calculateFee(
+      checkInTime,
+      now,
+      pricing.ratePerHour,
+      pricing.minBillableHours,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Checkout bill calculated. Complete payment to release slot.",
+      data: {
+        slotId: spot._id,
+        slotname: spot.slotname,
+        vehicalNumber: spot.vehicalNumber,
+        billing: {
+          checkInTime,
+          estimatedCheckOutTime: now,
+          durationMinutes,
+          billableHours,
+          ratePerHour: pricing.ratePerHour,
+          minBillableHours: pricing.minBillableHours,
+          amount,
+          paymentStatus: "pending",
+        },
+      },
+    });
+  } catch (error) {
+    console.error("Error calculating checkout bill:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Could not calculate checkout bill",
+    });
+  }
+}
+
+async function releaseParkingSlot(req, res) {
+  try {
+    const {
+      slotId,
+      paymentConfirmed,
+      paymentMethod = "simulated_card",
+    } = req.body;
+    const userId = req.user?.id;
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized: user information missing",
+      });
+    }
+
+    if (!slotId || !mongoose.Types.ObjectId.isValid(slotId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid slotId is required",
+      });
+    }
+
+    // Block checkout/release unless payment action was triggered
+    if (paymentConfirmed !== true) {
+      return res.status(400).json({
+        success: false,
+        message: "Payment is required before completing checkout",
+      });
+    }
+
+    const activeHistory = await ParkingHistory.findOne({
+      spotId: slotId,
+      userId,
+      status: "active",
+    });
 
     const releasedSpot = await ParkingSpot.findOneAndUpdate(
       {
@@ -246,8 +344,23 @@ async function releaseParkingSlot(req, res) {
       });
     }
 
-    await ParkingHistory.findOneAndUpdate(
+    const now = new Date();
+    const pricing = await getPricingConfig();
+    const checkInTime =
+      activeHistory?.checkInTime ||
+      activeHistory?.createdAt ||
+      releasedSpot.parkingTime;
+
+    const { durationMinutes, billableHours, amount } = calculateFee(
+      checkInTime,
+      now,
+      pricing.ratePerHour,
+      pricing.minBillableHours,
+    );
+
+    const updatedHistory = await ParkingHistory.findOneAndUpdate(
       {
+        _id: activeHistory?._id,
         spotId: releasedSpot._id,
         userId,
         status: "active",
@@ -255,18 +368,40 @@ async function releaseParkingSlot(req, res) {
       {
         $set: {
           checkOutTime: now,
+          durationMinutes,
+          ratePerHour: pricing.ratePerHour,
+          amount,
+          paymentStatus: "paid",
+          paymentMethod,
+          paidAt: now,
           status: "completed",
         },
       },
+      { new: true },
     );
 
     return res.status(200).json({
       success: true,
-      message: "Parking slot released successfully",
-      data: releasedSpot,
+      message: "Payment successful and parking slot released",
+      data: {
+        spot: releasedSpot,
+        billing: {
+          checkInTime,
+          checkOutTime: now,
+          durationMinutes,
+          billableHours,
+          ratePerHour: pricing.ratePerHour,
+          minBillableHours: pricing.minBillableHours,
+          amount,
+          paymentStatus: "paid",
+          paymentMethod,
+          paidAt: now,
+          historyId: updatedHistory?._id,
+        },
+      },
     });
   } catch (error) {
-    console.error("Problem releasing parking slot", error);
+    console.error("Problem releasing parking slot:", error);
     return res
       .status(500)
       .json({ success: false, message: "Can't release parking slot" });
@@ -278,4 +413,5 @@ module.exports = {
   bookParkingSlotes,
   lockParkingSpot,
   releaseParkingSlot,
+  getCheckoutBill,
 };
