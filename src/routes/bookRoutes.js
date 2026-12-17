@@ -6,6 +6,7 @@ const {
   bookParkingSlotes,
   lockParkingSpot,
   releaseParkingSlot,
+  getCheckoutBill,
 } = require("../controllers/parkingController");
 const { verifyToken } = require("../middlewares/authMiddleware");
 
@@ -17,6 +18,7 @@ bookRouter
   .get("/", getParkingSlotes)
   .post("/lock", lockParkingSpot)
   .post("/", bookParkingSlotes)
+  .post("/checkout-preview", getCheckoutBill)
   .post("/release", releaseParkingSlot);
 
 module.exports = bookRouter;
