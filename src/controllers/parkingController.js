@@ -11,20 +11,33 @@ async function getParkingSlotes(req, res) {
   try {
     const now = new Date();
 
-    const emptySpots = await ParkingSpot.find({
-      booked: "available",
-      $or: [{ lockedBy: null }, { lockExpiresAt: { $lte: now } }],
-    }).sort({
-      slotname: 1,
+    const allSpots = await ParkingSpot.find().sort({ slotname: 1 }).lean();
+
+    const spots = allSpots.map((spot) => {
+      const isLocked =
+        Boolean(spot.lockedBy) &&
+        spot.lockExpiresAt &&
+        new Date(spot.lockExpiresAt) > now;
+
+      return {
+        ...spot,
+        isLocked,
+        status:
+          spot.booked !== "available"
+            ? spot.booked
+            : isLocked
+              ? "locked"
+              : "available",
+      };
     });
 
     return res.status(200).json({
       success: true,
-      message: "Empty parking spots fetched successfully",
-      data: emptySpots,
+      message: "All parking spots fetched successfully",
+      data: spots,
     });
   } catch (error) {
-    console.error("Error fetching empty parking spots:", error);
+    console.error("Error fetching parking spots:", error);
     return res
       .status(500)
       .json({ success: false, message: "Error finding parking spots" });
