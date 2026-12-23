@@ -131,7 +131,7 @@ async function getCurrentUser(req, res) {
     }
 
     const user = await User.findById(req.user.id).select(
-      "name contactNumber vehicleNumber",
+      "name contactNumber vehicleNumber role",
     );
 
     if (!user) {
