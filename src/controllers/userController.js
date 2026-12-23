@@ -147,6 +147,7 @@ async function getCurrentUser(req, res) {
         name: user.name,
         contactNumber: user.contactNumber,
         vehicleNumber: user.vehicleNumber,
+        role: user.role,
       },
     });
   } catch (error) {
